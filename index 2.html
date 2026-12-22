@@ -1,0 +1,151 @@
+<!doctype html><html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>CarsonsKrill</title>
+<meta name="claude:search" content="An ocean trivia word game where rarer answers sink your krill deeper across seven timed prompts, drawn like a 90s pixel game. Includes daily and unlimited dives, a bot duel, a custom dive maker and a skin shop.">
+<link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
+<style>
+*{box-sizing:border-box;touch-action:manipulation}[hidden]{display:none!important}
+body{margin:0;color:#eaf7f5;font:21px/1.25 VT323,monospace;background:#041526}
+#sea{position:fixed;inset:0;width:100vw;height:100vh;z-index:-1}
+main{max-width:1100px;margin:auto;padding:52px 12px 70px}
+h1,h2{font-family:"Press Start 2P",monospace;line-height:1.5;margin:6px 0;text-shadow:3px 3px #0008}h1{font-size:20px;color:#ffe66d;text-align:center}h2{font-size:14px}
+.card,#hud{background:rgba(8,25,44,.82);-webkit-backdrop-filter:blur(10px);backdrop-filter:blur(10px);border:1px solid rgba(126,224,208,.25);border-radius:18px;padding:12px;margin:8px 0}
+#hud{display:flex;justify-content:space-around;gap:8px;flex-wrap:wrap}
+button,input,textarea,select{font:inherit;color:#eaf7f5;background:#123a55;border:1px solid #7ee0d066;border-radius:12px;padding:7px 12px}
+button{cursor:pointer}.go{background:#ff8a70;color:#2a0b04}input,textarea{width:100%;margin:3px 0}
+.row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}small{color:#9fc3cb}#bar{height:8px;border-radius:4px;background:#7ee0d0}
+.badge{color:var(--c);border:2px solid var(--c);border-radius:99px;padding:2px 12px;box-shadow:0 0 14px var(--c)}
+#nav{position:fixed;left:0;right:0;bottom:calc(8px + env(safe-area-inset-bottom,0px));display:flex;justify-content:center;gap:6px;z-index:5}
+#nav button{font-size:16px;padding:6px 8px}#set{position:relative}#sp{position:absolute;bottom:48px;right:-50px;width:220px}
+.burst{position:fixed;bottom:-30px;font-size:26px;animation:up 2s ease-out forwards;pointer-events:none}@keyframes up{to{transform:translateY(-105vh) rotate(360deg)}}
+#wow{position:fixed;top:30%;left:0;right:0;text-align:center;font:28px "Press Start 2P",monospace;color:#ffd84d;text-shadow:0 0 20px #ffd84d;animation:pop 2.5s forwards;pointer-events:none;z-index:9}@keyframes pop{0%{transform:scale(0)}20%{transform:scale(1.3)}80%{opacity:1}to{opacity:0}}
+@media(min-width:768px){#play{display:grid;grid-template-columns:1fr 2fr;gap:14px;align-items:start}#board{grid-column:1;grid-row:1}#view{grid-column:2;grid-row:1;max-height:calc(100vh - 200px);overflow:auto}}
+</style></head><body><main>
+<h1>CarsonsKrill</h1>
+<nav id="nav"></nav>
+<div id="hud"></div><div id="play"><div id="board"></div><div id="view"></div></div></main>
+<canvas id="sea" role="img" aria-label="Ocean with your krill diving"></canvas>
+<script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+let lvl=1,blitz=false,kick=0;
+const COL=["#8fd3ff","#c9a6ff","#6ee7a0","#4aa8ff","#ff9ad5","#ffd84d"];
+// Each line: prompt | 6 tiers (shallow to deep) separated by ";". Slashes mark alternate spellings. Last field: note on the pearl.
+const RAW=`Name a sea creature|shark,whale,dolphin,octopus;fish,animal;crab,jellyfish,seahorse,lobster,squid,turtle/sea turtle,starfish/sea star,seal,stingray,shrimp,eel;manta ray/manta,narwhal,orca/killer whale,walrus,clownfish,swordfish,pufferfish,cuttlefish,sea urchin,manatee,barracuda,anglerfish,krill;nudibranch/sea slug,siphonophore,dugong,sea cucumber,nautilus,hagfish,lamprey,oarfish,isopod,coelacanth,mantis shrimp;barreleye/barreleye fish|Its head is see-through.
+Name a pizza topping|pepperoni,cheese,mushroom,sausage;meat,vegetables/veggies;onion,olives/olive,pineapple,bacon,ham,chicken,green pepper/bell pepper,tomato,basil;artichoke,anchovies/anchovy,spinach,jalapeno,salami,garlic,prosciutto,ground beef/beef,banana pepper;capers,arugula/rocket,eggplant/aubergine,ricotta,pesto,truffle,chorizo,pepperoncini,fig,clams/clam,potato,egg,corn;nduja|A spreadable pork sausage from Calabria.
+Name a planet or moon|earth,mars,jupiter,saturn;sun,moon/the moon;venus,neptune,uranus,mercury,titan,europa;io,ganymede,enceladus,callisto,pluto;phobos,triton,deimos,charon,rhea,iapetus,titania,oberon,miranda,mimas,ariel,umbriel,dione,tethys,nereid,proteus,amalthea,janus,pandora,prometheus,atlas,pan;hyperion|A Saturn moon that looks like a sponge.
+Name a classic board game|monopoly,chess,checkers/draughts,scrabble;uno,charades;clue/cluedo,risk,battleship,sorry,candy land,connect four/connect 4,chutes and ladders/snakes and ladders,the game of life/life,operation,trouble;backgammon,go,trivial pursuit,pictionary,yahtzee,dominoes,chinese checkers,stratego,mouse trap;mancala,parcheesi,othello/reversi,ludo,mahjong,cribbage,boggle,mastermind,axis and allies,acquire,diplomacy,catan,pachisi,nine mens morris;senet|Played in ancient Egypt.
+Name a chemical element|oxygen,hydrogen,carbon,gold;water,air;iron,helium,neon,silver,nitrogen,sodium,calcium,copper;argon,cobalt,lithium,zinc,nickel,tin,lead,uranium,chlorine,sulfur/sulphur,potassium,magnesium,aluminum/aluminium,silicon,phosphorus,mercury,platinum;iridium,gallium,osmium,bismuth,tungsten,xenon,krypton,radon,francium,astatine,hafnium,rhenium,thallium,yttrium,scandium,vanadium;praseodymium|Its name means green twin.
+Name a pasta shape|spaghetti,penne,macaroni,fusilli;noodles,pasta;farfalle/bowtie,linguine,rigatoni,lasagna/lasagne,ravioli,fettuccine,tortellini,angel hair,rotini;orecchiette,bucatini,orzo,gnocchi,cavatappi,conchiglie/shells,tagliatelle,pappardelle,cannelloni,manicotti,capellini,vermicelli;paccheri,radiatori,gemelli,campanelle,trofie,strozzapreti,casarecce,mafaldine,ditalini,anelli,stelline,agnolotti,cavatelli,garganelli,fregola;su filindeu|A rare Sardinian thread pasta.
+Name a flightless bird|penguin,ostrich,emu,kiwi;bird,chicken;cassowary,rhea,dodo,turkey;kakapo,takahe,moa,elephant bird,great auk,emperor penguin,king penguin;weka,steamer duck,galapagos cormorant,titicaca grebe,little blue penguin,adelie penguin,gentoo,chinstrap,macaroni penguin,rockhopper,terror bird,guam rail;inaccessible island rail|The smallest living flightless bird.
+Name a dog breed|labrador/lab,poodle,german shepherd,bulldog;puppy,mutt;beagle,husky,corgi,dachshund,golden retriever,chihuahua,pug,boxer,rottweiler,great dane,shih tzu;whippet,samoyed,dalmatian,doberman,akita,greyhound,collie,border collie,mastiff,pomeranian,maltese,bloodhound,newfoundland,shiba inu,vizsla,weimaraner;borzoi,puli,saluki,basenji,komondor,xoloitzcuintli/xolo,leonberger,papillon,keeshond,briard,affenpinscher;otterhound|A shaggy British scent hound.
+Name a tree|oak,pine,maple,palm;bush,wood;birch,willow,cedar,redwood,spruce,fir,apple,cherry,elm,ash;sycamore,ginkgo,sequoia,magnolia,poplar,aspen,beech,cypress,dogwood,hickory,walnut,chestnut,eucalyptus,juniper;baobab,larch,hemlock,linden,alder,yew,mahogany,teak,ebony,banyan,acacia,hornbeam,sassafras,catalpa,tamarack,buckeye;wollemi pine/wollemi|Known only from fossils until 1994.
+Name a musical instrument|guitar,piano,drums/drum,violin;voice,triangle;flute,trumpet,cello,saxophone/sax,clarinet,trombone,tuba,harp,ukulele,bass,keyboard;oboe,banjo,french horn,harmonica,accordion,xylophone,viola,piccolo,organ,mandolin,bagpipes,double bass,recorder,tambourine,cymbals;theremin,bassoon,marimba,sitar,bass clarinet,flugelhorn,kalimba,ocarina,didgeridoo,theorbo,lute,lyre,zither,dulcimer,harpsichord,celesta,glockenspiel,vibraphone,euphonium,cornet,contrabassoon,english horn/cor anglais,pan flute,djembe,bongos,timpani,shamisen,koto,erhu,balalaika,bouzouki,oud;hurdy gurdy|A cranked string instrument.
+Name a country in Africa|egypt,south africa,nigeria,kenya;africa,sahara;morocco,ghana,ethiopia,tanzania,algeria,libya,sudan,somalia,uganda,madagascar;botswana,namibia,zambia,zimbabwe,angola,mozambique,senegal,mali,niger,chad,cameroon,rwanda,tunisia,congo,ivory coast/cote divoire,liberia;eritrea,lesotho,eswatini/swaziland,djibouti,burundi,malawi,benin,togo,gabon,gambia,guinea,guinea bissau,equatorial guinea,sierra leone,burkina faso,mauritania,mauritius,seychelles,cape verde/cabo verde,south sudan,central african republic,sao tome and principe;comoros|Islands between Mozambique and Madagascar.
+Name a fruit|apple,banana,orange,strawberry;tomato,berry;mango,kiwi,peach,pineapple,grape/grapes,watermelon,lemon,cherry,pear,blueberry;papaya,lychee/litchi,lime,plum,raspberry,blackberry,apricot,pomegranate,coconut,grapefruit,cantaloupe,avocado,fig,guava,passion fruit,date,nectarine,tangerine,cranberry;persimmon,quince,dragon fruit,star fruit/carambola,durian,jackfruit,kumquat,mulberry,gooseberry,elderberry,boysenberry,rambutan,longan,mangosteen,soursop,tamarind,loquat,pawpaw,feijoa,ugli fruit;salak/snake fruit|Its skin looks like scales.
+Name a gemstone|diamond,ruby,emerald,sapphire;rock,crystal;amethyst,opal,topaz,pearl,jade,quartz,turquoise,amber;garnet,peridot,aquamarine,citrine,onyx,lapis lazuli/lapis,moonstone,obsidian,agate,jasper,tourmaline,zircon,rose quartz,coral;tanzanite,spinel,alexandrite,morganite,kunzite,iolite,sunstone,labradorite,malachite,carnelian,chrysoberyl,sphene,apatite,benitoite,larimar,tsavorite,rhodochrosite,jet,hematite;painite|Once among the rarest minerals known.
+Name a type of cheese|cheddar,mozzarella,parmesan,swiss;dairy,string cheese;brie,feta,gouda,blue,american,provolone,cream cheese,colby,pepper jack;gruyere,halloumi,camembert,ricotta,havarti,muenster,gorgonzola,monterey jack,cottage cheese,asiago,romano,emmental,edam,mascarpone,velveeta;taleggio,manchego,roquefort,stilton,paneer,queso fresco,cotija,burrata,fontina,pecorino,raclette,limburger,jarlsberg,boursin,neufchatel,reblochon,munster,wensleydale,gloucester,oaxaca;casu martzu|A Sardinian cheese with live larvae.`;
+const T=[["Foam",10,"Everyone on the boat said it."],["Smarty-pants",15,"Technically true."],["Regular",30,"A solid catch."],["Rare",60,"Not many find this."],["Deep cut",85,"Far below the crowd."],["Hadal pearl",100,""]];
+const DB=RAW.split("\n").map(l=>{const[q,t,d]=l.split("|");return{q,a:t.split(";").map(x=>x.split(",")),d}});
+const SKINS={Coral:["#ff8a70",0],Gold:["#ffcf3f",3000],Santa:["#e5484d",6000],Angler:["#5b4b8a",12000],Neon:["#39ff9e",20000]};
+let S={coins:0,own:["Coral"],skin:"Coral",best:0,streak:0,last:"",dives:0,pearls:0,custom:null};
+try{Object.assign(S,JSON.parse(localStorage.getItem("fathom7"))||{})}catch(e){}
+const save=()=>{try{localStorage.setItem("fathom7",JSON.stringify(S))}catch(e){}};
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"]/g,c=>`&#${c.charCodeAt(0)};`),norm=s=>s.toLowerCase().normalize("NFD").replace(/[^a-z0-9]/g,""),day=(o=0)=>{const d=new Date();d.setDate(d.getDate()+o);return d.toDateString()};
+let G=null,tick,bot=false;
+const SQ=["....oo....","...obbo...","..obbbbo..",".obbbbbbo.",".obbbbbbo.",".bwkbbwkb.",".bwwbbwwb.",".obbbbbbo.","..b.bb.b..",".b..bb..b.",".b.b..b.b.","b..b..b..b"];
+const FISH=["..aaa..a",".aaaaaaa","akaaaaa.",".aaaaaaa","..aaa..a"],JELLY=["..aaaa..",".aaaaaa.","aaaaaaaa",".a.a.a..","..a.a.a.",".a.a.a.."],ANGLER=["...y......","...g......","...ggaaa..","..aaaaaa.a",".akaaaaaaa",".wawaaaaaa",".aaaaaaa.a","..aaaa...."];
+function pal(k){const c=SKINS[k][0];return{b:c,o:"#1b1020",w:"#fff",k:"#000"}}
+function extra(k){return k=="Santa"?[[3,-1,4,2,"#c1121f"],[5,-3,2,2,"#fff"]]:k=="Angler"?[[8,-2,2,2,"#ffe66d"],[6,-1,2,1,"#ddd"]]:[]}
+const KR=["........a.....","......aa......","..bbbb..a.....",".bbbbbbaa.....","bbkwbbbb......","bbkkbbbbb.....",".bbbbbbbbb....","...bbbbbbbb...",".....bbbbbbb..",".......bbbbbb.","........bbbb..",".........bb.bb","........b..bbb"];
+function extra(k){return k=="Santa"?[[2,0,4,2,"#c1121f"],[5,-1,2,2,"#fff"]]:k=="Angler"?[[0,-1,2,2,"#ffe66d"]]:[]}
+function kpix(k,f){const c={b:SKINS[k][0],a:"#ffd0c0",k:"#000",w:"#fff"},o=[];KR.forEach((l,y)=>[...l].forEach((ch,x)=>{if(c[ch])o.push([x,y,1,1,c[ch]])}));for(let i=0;i<5;i++)o.push([3+i*2+((f+i)%2),7+i,1,3,c.b]);return o.concat(extra(k))}
+function squid(k){return`<svg viewBox="0 -1 15 17" width="100%" shape-rendering="crispEdges">${kpix(k,0).map(([x,y,w,h,f])=>`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="${f}"/>`).join("")}</svg>`}
+let goal=0,cur=0,fr=0,mute=false,ac,W=320,H=240;const calm=matchMedia("(prefers-reduced-motion:reduce)").matches;
+function sea(m){goal=m}
+const C=document.getElementById("sea"),cv=C.getContext("2d");
+function fit(){H=Math.round(W*innerHeight/innerWidth);C.width=W*3;C.height=H*3;cv.setTransform(3,0,0,3,0,0)}
+const box=(x,y,w,h,c)=>{cv.fillStyle=c;cv.fillRect(x,y,w,h)};
+const oval=(x,y,a,b,c)=>{cv.fillStyle=c;cv.beginPath();cv.ellipse(x,y,a,b,0,0,7);cv.fill()};
+function draw(){if(!calm)fr++;cur+=(goal-cur)*.08;kick*=.92;const p=Math.min(cur/7000,1),top=H*.35-p*H*4,mix=(a,b)=>`rgb(${a.map((v,i)=>v+(b[i]-v)*p|0)})`;
+const g=cv.createLinearGradient(0,0,0,H);g.addColorStop(0,mix([42,160,190],[3,10,24]));g.addColorStop(1,mix([10,70,110],[0,2,8]));box(0,0,W,H,g);
+if(top>0){box(0,0,W,top,"#8fd8f2");oval(W-40,18,11,11,"#ffe66d");for(let i=0;i<4;i++){const x=(i*97+fr/5)%(W+60)-30,y=14+i%3*13;oval(x,y,18,6,"#fff");oval(x+8,y-4,10,7,"#fff")}}
+for(let l=0;l<3;l++)for(let x=0;x<W;x+=3)box(x,top+l*5+Math.sin(x/17+fr/(7+l*3)+l)*3,3,5,["#dff6f4","#6cc9d8","#3aa7c0"][l]);
+if(top>-30){const y=top-8+Math.sin(fr/9)*2,x=W*.55;box(x,y,46,6,"#b4452f");box(x+5,y+6,36,4,"#6e2618");box(x+10,y-9,18,9,"#eee");box(x+13,y-7,4,4,"#247");box(x+32,y-24,2,24,"#654");box(x+34,y-24,11,7,"#ff8a70")}
+if(p<.25){cv.fillStyle=`rgba(255,255,220,${.09*(1-p*4)})`;for(let i=0;i<6;i++){const x=i*70+Math.sin(fr/30+i)*9;cv.beginPath();cv.moveTo(x,Math.max(top,0));cv.lineTo(x+16,Math.max(top,0));cv.lineTo(x-50,H);cv.lineTo(x-85,H);cv.fill()}}
+for(let i=0;i<9;i++){const x=(i*83+fr*(.2+i%3*.15))%(W+80)-40,y=H*.45+(i*47)%(H*.5);if(y<top+20)continue;if(p>.2&&i%3==0){oval(x,y,6,5,"#e59bff55");for(let j=-4;j<5;j+=4)box(x+j,y+3,1,8+Math.sin(fr/6+j)*2,"#e59bff55")}else{oval(x,y,8,3,"#0005");box(x-12,y-3,4,6,"#0005")}}
+if(p>.3&&p<.75){const x=W-((fr*.15)%(W+200)-60);oval(x,H*.7,42,13,"#0004");box(x+38,H*.7-9,14,5,"#0004")}
+if(p>.5)for(let i=0;i<30;i++){const x=(i*61)%W,y=(i*43+fr*.2)%H;cv.globalAlpha=.4+.4*Math.sin(fr/8+i);oval(x,y,1.5,1.5,i%2?"#7ee0d0":"#ff9ad5");cv.globalAlpha=1}
+for(let i=0;i<20;i++)if(H-(i*31+fr*.6)%H>top)oval((i*53)%W,H-(i*31+fr*.6)%H,1,1,"#fff5");
+cv.font="8px monospace";for(let d=500;d<=7000;d+=500){const y=H*.55+(d-cur)*H/2500;if(y>Math.max(top,0)&&y<H){box(0,y,9,1,"#7ee0d0");cv.fillStyle="#bfe";cv.fillText(d+"m",11,y+3)}}
+const x=W*(innerWidth<768?.82:.14),y=Math.max(top+4,H*.45)+Math.sin(fr/7)*3+kick*22;for(const[a,b,w,h,c]of kpix(S.skin,fr/3|0))box(x+a*2,y+b*2,w*2,h*2,c);
+for(let i=0;i<14*kick;i++)oval(x+14+Math.sin(i*3+fr)*12,y-i*4,2,2,"#dff9ff99")}
+function beep(...n){if(mute)return;try{ac=ac||new AudioContext();ac.resume();n.forEach((f,i)=>{const o=ac.createOscillator(),g=ac.createGain(),t=ac.currentTime+i*.09;o.type="square";o.frequency.value=f;g.gain.setValueAtTime(.05,t);g.gain.exponentialRampToValueAtTime(.001,t+.09);o.connect(g).connect(ac.destination);o.start(t);o.stop(t+.09)})}catch(e){}}
+function hud(){const m=G?G.pts*10:0;$("hud").innerHTML=`<span>Depth <b>${m}m</b></span><span>Prompt ${G?Math.min(G.i+1,G.set.length):0} of ${G?G.set.length:7}</span><span>Score ${G?G.pts:0}</span><span>Coins ${S.coins}</span>`;sea(m);if(R&&G&&G.mode=="party"){mine={p:G.pts,r:G.log.length};send()}}
+function shuffle(seed){const a=[...DB];let s=seed;const r=()=>seed==null?Math.random():(s=(s*16807)%2147483647)/2147483647;for(let i=a.length-1;i>0;i--){const j=r()*(i+1)|0;[a[i],a[j]]=[a[j],a[i]]}return a.slice(0,7)}
+function home(){clearInterval(tick);G=null;hud();$("view").innerHTML=`<div class="card"><h2>The rarer the answer, the deeper you go</h2><p>Seven prompts, 25 seconds each. Wrong guesses cost nothing.</p><label><input type="checkbox" style="width:auto" ${bot?"checked":""} onchange="bot=this.checked"> Race Diver Bot (1v1)</label> <select aria-label="Bot difficulty" onchange="lvl=+this.value">${["Easy","Medium","Hard"].map((n,i)=>`<option value="${i}" ${i==lvl?"selected":""}>${n}</option>`).join("")}</select><div class="row"><button class="go" onclick="start('daily')">Play daily dive</button><button onclick="start('free')">Play unlimited</button><button onclick="party()">🎉 Party</button></div><small>Best dive: ${(S.best*10).toLocaleString()} m. Streak: ${S.streak}</small></div>`}
+function start(mode,seed){const n=new Date();const set=mode=="daily"?shuffle(n.getFullYear()*10000+n.getMonth()*100+n.getDate()):mode=="party"?shuffle(seed):mode=="free"?shuffle():S.custom.p;G={mode,set,i:0,pts:0,bpts:0,log:[]};round()}
+function round(){clearInterval(tick);hud();const p=G.set[G.i];G.open=true;G.dur=G.mode=="party"&&blitz?12000:25000;G.end=Date.now()+G.dur;
+const r=Math.random()**[1.8,1,.5][lvl];let bt=r<.3?0:r<.38?1:r<.68?2:r<.85?3:r<.96?4:5;while(!p.a[bt].length)bt=(bt+1)%6;G.bot={t:bt,at:4000+Math.random()*16000,w:p.a[bt][Math.random()*p.a[bt].length|0]};
+$("view").innerHTML=`<div class="card"><div id="bar"></div><small id="sec"></small><h2>${esc(p.q)}</h2><form class="row" onsubmit="guess(event)"><input id="in" autocomplete="off" aria-label="Your answer"><button class="go">Dive</button></form><p id="msg" aria-live="polite"></p>${bot?'<small id="bm">Diver Bot is thinking…</small>':""}</div>`;$("in").focus();
+tick=setInterval(()=>{const left=G.end-Date.now();if(left<=0)return lock(null);$("bar").style.width=left/G.dur*100+"%";$("sec").textContent=Math.ceil(left/1000)+" s";if(bot&&G.dur-left>G.bot.at)$("bm").textContent="Diver Bot has locked in."},100)}
+function lev(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(c[j-1]+1,p[j]+1,p[j-1]+(a[i-1]!=b[j-1]));p=c}return p[b.length]}
+function guess(e){e.preventDefault();if(!G.open)return;const v=norm($("in").value);if(!v)return;let near,nd=9;
+for(const[t,list]of G.set[G.i].a.entries())for(const w of list)for(const alt of w.split("/")){const n=norm(alt);if(n==v||n+"s"==v)return lock({t,w:w.split("/")[0]});const d=lev(v,n);if(d<nd&&d<=(n.length>6?2:n.length>3?1:0)){nd=d;near=alt}}
+if(near){$("in").value=near;$("msg").textContent=`Did you mean “${near}”? Press Dive to confirm.`}else{$("msg").textContent="No echo. Try another.";beep(150);$("in").value=""}}
+function lock(hit){if(!G.open)return;G.open=false;clearInterval(tick);const p=G.set[G.i],pts=hit?T[hit.t][1]:0;G.pts+=pts;if(bot)G.bpts+=T[G.bot.t][1];G.log.push({p,hit,pts});if(hit){kick=1;if(hit.t==5){const w=document.createElement("div");w.id="wow";w.textContent="HADAL PEARL!";document.body.append(w);setTimeout(()=>w.remove(),2500)}}hit?beep(...[330,440,550,660,880,1320].slice(0,hit.t+1)):beep(220,160,110);
+if(hit&&hit.t==5){S.pearls++;save();for(let i=0;i<30;i++){const b=document.createElement("span");b.className="burst";b.textContent=["🫧","✨","🦪"][i%3];b.style.left=Math.random()*95+"vw";b.style.animationDelay=Math.random()+"s";document.body.append(b);setTimeout(()=>b.remove(),3200)}}
+hud();$("view").innerHTML=`<div class="card"><h2>${hit?esc(hit.w):"Time’s up"}</h2>${hit?`<span class="badge" style="--c:${COL[hit.t]}">${T[hit.t][0]}</span>`:""}<p>${hit?`+${pts*10} m. ${esc(hit.t==5?p.d||"The rarest catch here.":T[hit.t][2])}`:"No depth gained."}</p>${bot?`<p>Diver Bot said <b>${esc(G.bot.w.split("/")[0])}</b> (${T[G.bot.t][0]}). You ${G.pts*10} m, bot ${G.bpts*10} m.</p>`:""}<button class="go" id="nx" onclick="next()">${G.i+1<G.set.length?"Next prompt":"See the catch"}</button></div>`;setTimeout(()=>$("nx")&&$("nx").focus(),300)}
+function next(){if(++G.i<G.set.length)return round();finish()}
+function finish(){let earn=G.mode=="custom"?0:G.pts*10;
+if(G.mode=="daily"){if(S.last==day())earn=0;else{S.streak=S.last==day(-1)?S.streak+1:1;S.last=day()}}
+S.coins+=earn;if(G.mode!="custom")S.best=Math.max(S.best,G.pts);S.dives++;save();hud();
+$("view").innerHTML=`<div class="card"><h2>The catch: ${(G.pts*10).toLocaleString()} m</h2><p>${G.pts} points, ${earn} coins earned.${bot?` ${G.pts>G.bpts?"You beat":G.pts<G.bpts?"You lost to":"You tied"} Diver Bot (${G.bpts*10} m).`:""}</p><button class="go" onclick="share()">Share result</button> <button onclick="home()">Back to surface</button><textarea id="sh" hidden rows="4"></textarea></div>`+G.log.map(l=>`<div class="card"><b>${esc(l.p.q)}</b><br>${l.hit?`${esc(l.hit.w)} (${T[l.hit.t][0]}, ${l.pts*10} m)`:"No answer"}<details><summary>Answers you missed</summary>${l.p.a.map((x,t)=>`<p><small>${T[t][0]}:</small> ${esc(x.map(w=>w.split("/")[0]).filter(w=>!l.hit||w!=l.hit.w).join(", "))}</p>`).reverse().join("")}</details></div>`).join("")}
+function share(){const s=`CarsonsKrill ${G.pts*10}m\n`+G.log.map(l=>l.hit?["⬜","🟨","🟩","🟦","🟪","🦪"][l.hit.t]:"⬛").join(""),x=$("sh"),fail=()=>{x.hidden=false;x.value=s;x.select()};try{navigator.clipboard.writeText(s).then(()=>event&&0,fail);x.hidden=false;x.value=s}catch(e){fail()}}
+function shop(){home();const ach=[["First dive",S.dives],["Found a pearl",S.pearls],["3,500 m dive",S.best>=350],["3-day streak",S.streak>=3]];$("view").innerHTML=`<div class="card"><h2>Wardrobe</h2>${Object.entries(SKINS).map(([k,[,c]])=>`<div class="row"><span style="width:44px">${squid(k)}</span><b>${k}</b><button onclick="buy('${k}')" ${!S.own.includes(k)&&S.coins<c?"disabled":""}>${S.skin==k?"Equipped":S.own.includes(k)?"Equip":"Unlock for "+c}</button></div>`).join("")}<h2>Achievements</h2>${ach.map(([n,d])=>`<div>${d?"🏅":"🔒"} ${n}</div>`).join("")}</div>`}
+function buy(k){if(!S.own.includes(k)){if(S.coins<SKINS[k][1])return;S.coins-=SKINS[k][1];S.own.push(k)}S.skin=k;save();shop()}
+let D;
+function make(){home();D=JSON.parse(JSON.stringify(S.custom||{title:"My dive",p:[{q:"",a:[[],[],[],[],[],[]]}]}));edit()}
+function edit(){$("view").innerHTML=`<div class="card"><h2>Make a dive</h2><input value="${esc(D.title)}" aria-label="Title" oninput="D.title=this.value">${D.p.map((p,i)=>`<div class="card"><input placeholder="Prompt" value="${esc(p.q)}" oninput="D.p[${i}].q=this.value">${T.map((t,j)=>`<input placeholder="${t[0]} answers, comma separated" value="${esc(p.a[j].join(","))}" oninput="D.p[${i}].a[${j}]=this.value.split(',')">`).join("")}<button onclick="D.p.splice(${i},1);edit()">Remove prompt</button></div>`).join("")}<div class="row"><button onclick="D.p.push({q:'',a:[[],[],[],[],[],[]]});edit()">Add prompt</button><button class="go" onclick="use(1)">Play custom dive</button><button onclick="use()">Save</button><button onclick="if(use())$('js').value=JSON.stringify(D)">Export JSON</button><button onclick="load()">Import JSON</button></div><textarea id="js" rows="4" placeholder="Exported JSON appears here. Paste JSON here to import."></textarea><p id="em"></p></div>`}
+function clean(d){const p=d.p.map(p=>({q:String(p.q).trim(),a:T.map((_,j)=>p.a[j].map(w=>String(w).trim()).filter(w=>norm(w.split("/")[0])))})).filter(p=>p.q&&p.a.some(x=>x.length));if(!p.length)throw 0;
+for(const x of p){const all=x.a.flat();x.a=x.a.map(l=>l.length?l:[]);if(!all.length)throw 0}return{title:String(d.title),p}}
+function use(play){try{S.custom=D=clean(D);save();edit();$("em").textContent="Saved.";if(play)start("custom");return true}catch(e){$("em").textContent="Add at least one prompt with one answer."}}
+function load(){try{D=clean(JSON.parse($("js").value));edit()}catch(e){$("em").textContent="That JSON isn’t a valid dive. Paste an exported dive."}}
+$("nav").innerHTML=[["Make a dive","make"],["Dive","home"],["Shop","shop"]].map(([n,f])=>`<button onclick="${f}()">${n}</button>`).join("")+`<button onclick="mute=!mute;this.textContent=mute?'Sound off':'Sound on'">Sound on</button>`;
+const hb=document.createElement("button");hb.textContent="🏠 Home";hb.onclick=()=>home();
+const sb=document.createElement("div");sb.id="set";sb.innerHTML=`<button onclick="$('sp').hidden=!$('sp').hidden">⚙️</button><div id="sp" class="card" hidden><input id="nm" maxlength="12" placeholder="Your name"><button onclick="rename()">Save name</button></div>`;
+const nv=$("nav"),[mk,dv,sh,snd]=nv.children;nv.insertBefore(hb,dv);nv.insertBefore(sb,sh);$("sp").append(snd);$("nm").value=S.name||"";
+function rename(){S.name=$("nm").value.trim();save();$("sp").hidden=true;if(R)R.child("players/"+me).update({n:S.name||"Diver"})}
+let R=null,code="",host=false,seen=0,peers={},mine={p:0,r:0},beat,busy=false;const me=Math.random().toString(36).slice(2,10),BROKER="wss://broker.hivemq.com:8884/mqtt";
+const topic=c=>"carsonskrill/room/"+c,idle=()=>!G||G.i>=G.set.length,myName=()=>S.name||"Diver";
+function send(t="p",x={}){if(R)R.publish(topic(code),JSON.stringify({t,id:me,n:myName(),h:host,blitz,...mine,...x}))}
+function rename(){S.name=$("nm").value.trim();save();$("sp").hidden=true;send();show()}
+function party(){home();$("view").innerHTML=`<div class="card" style="text-align:center"><h2>Party</h2>${R?`<h1>${code}</h1><p id="names"></p><button onclick="invite()">Copy Invite Link</button> ${host?`<label><input type="checkbox" style="width:auto" ${blitz?"checked":""} onchange="blitz=this.checked;send()"> Blitz (12s)</label> <button class="go" onclick="launch()">Start</button>`:`<p><span id="mode"></span>. Waiting for the host…</p>`} <button onclick="leave()">Leave</button>`:`<input id="nick" maxlength="12" placeholder="Your nickname" value="${esc(S.name||"")}"><button class="go" onclick="enter()">Create party</button><input id="code" maxlength="4" placeholder="CODE" style="text-transform:uppercase"><button onclick="enter($('code').value)">Join party</button>`}<p id="pm"></p></div>`;show()}
+const say=t=>{const m=$("pm");if(m)m.textContent=t};
+function show(){if(!R){$("board").innerHTML="";return}const all=[[me,{n:myName(),...mine}],...Object.entries(peers)];
+if($("names"))$("names").textContent=all.map(a=>a[1].n).join(", ");if($("mode"))$("mode").textContent=blitz?"Blitz 12s":"Normal 25s";
+$("board").innerHTML=`<div class="card"><b>Party ${code}</b>`+all.sort((a,b)=>b[1].p-a[1].p).map(([id,x])=>`<div>${esc(x.n)}${id==me?" (you)":""}: ${x.p*10}m, round ${x.r}</div>`).join("")+"</div>"}
+function hear(raw){let m;try{m=JSON.parse(raw)}catch(e){return}if(!m||typeof m.id!="string"||!/^[a-z0-9]{1,10}$/.test(m.id)||m.id==me)return;
+if(m.t=="bye"){delete peers[m.id];return show()}
+const isNew=!peers[m.id];peers[m.id]={n:String(m.n||"Diver").slice(0,12),p:Math.min(700,+m.p||0),r:Math.min(20,+m.r||0),h:!!m.h,at:Date.now()};
+if(m.h&&!host&&idle())blitz=!!m.blitz;if(isNew)send();
+if(m.t=="go"&&m.h&&!host&&idle()&&Number.isInteger(m.seed)&&m.seed>0&&m.seed<=1e9&&m.seed!==seen){blitz=!!m.blitz;begin(m.seed)}show()}
+function begin(seed){seen=seed;mine={p:0,r:0};send();countdown(seed)}
+function launch(){if(!R.connected)return say("Reconnecting…");const seed=1+Math.floor(Math.random()*1e9);send("go",{seed});begin(seed)}
+function drop(){clearInterval(beat);if(R)R.end();R=null;peers={};mine={p:0,r:0};show()}
+async function enter(j){if(busy)return;if(!window.mqtt)return say("The multiplayer library didn’t load. Check your connection and reload.");
+const c=j===undefined?Array.from({length:4},()=>"ABCDEFGHJKLMNPQRSTUVWXYZ"[Math.random()*24|0]).join(""):j.trim().toUpperCase();if(!/^[A-Z]{4}$/.test(c))return say("Enter a 4-letter code.");
+if(R)leave();S.name=$("nick")?.value.trim()||myName();save();say("Connecting…");busy=true;
+try{const client=mqtt.connect(BROKER,{clientId:"ck_"+me+Date.now().toString(36),connectTimeout:8000,will:{topic:topic(c),payload:JSON.stringify({t:"bye",id:me}),qos:0,retain:false}});
+await new Promise((ok,no)=>{const t=setTimeout(()=>{client.end(true);no()},9000);client.on("error",()=>{});client.on("connect",()=>client.subscribe(topic(c),e=>{clearTimeout(t);e?no():ok()}))});
+R=client;code=c;host=j===undefined;blitz=false;client.on("message",(_,b)=>{if(R===client)hear(b.toString())});send();
+if(!host){await new Promise(ok=>setTimeout(ok,3500));if(!Object.values(peers).some(x=>x.h)){drop();return say("No party with that code. Check that the host is still in it.")}}
+beat=setInterval(()=>{for(const id in peers)if(Date.now()-peers[id].at>15000)delete peers[id];send();show()},2000);party()}
+catch(e){drop();say("Couldn’t connect. This network may block the multiplayer server.")}finally{busy=false}}
+function countdown(seed){home();let n=3;const tickUI=()=>$("view").innerHTML=`<div class="card" style="text-align:center"><h1>${n}</h1></div>`;tickUI();beep(440);tick=setInterval(()=>{if(--n){tickUI();beep(440)}else{clearInterval(tick);beep(880);start("party",seed)}},1000)}
+function leave(){send("bye");drop();party()}
+function invite(){const u=location.href.split("#")[0]+"#join="+code;navigator.clipboard.writeText(u).then(()=>say("Link copied."),()=>say(u))}
+addEventListener("pagehide",()=>send("bye"));
+addEventListener("keydown",e=>{const i=$("in");if(e.key=="Enter"&&$("nx")){e.preventDefault();if(!e.repeat)next()}else if(i&&document.activeElement!=i&&e.key.length==1&&!e.ctrlKey&&!e.metaKey)i.focus()});
+addEventListener("resize",fit);fit();home();setInterval(draw,50);
+const hj=()=>{const m=location.hash.match(/^#join=([a-z]{4})$/i);if(m){party();enter(m[1])}};addEventListener("hashchange",hj);hj();
+</script></body></html>
