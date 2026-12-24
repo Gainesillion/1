@@ -1,6 +1,6 @@
 <!doctype html><html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<title>Carson’s Krill v-25</title>
+<title>Carson’s Krill v-27</title>
 <meta name="claude:search" content="An ocean trivia word game where rarer answers sink your fish deeper across seven timed prompts, drawn like a 90s pixel game. Includes daily and unlimited dives, a bot duel, a custom dive maker and unlockable skins with career stats.">
 <link href="https://fonts.googleapis.com/css2?family=Press+Start+2P&family=VT323&display=swap" rel="stylesheet">
 <style>
@@ -27,11 +27,70 @@ main{padding:8px 12px 88px}h1{margin:0 0 4px}
 button{background:rgba(18,58,85,.25);text-shadow:1px 1px 2px #000,0 0 3px #000}.go{background:rgba(255,138,112,.25);border-color:#ff8a70;color:#fff}
 .card{background:rgba(8,25,44,.25);-webkit-backdrop-filter:blur(2px);backdrop-filter:blur(2px);text-shadow:1px 1px 2px #000,0 0 4px #000}#sp.card{background:rgba(8,25,44,.9)}
 </style></head><body><main>
-<h1>Carson’s Krill v-25</h1>
+<h1>Carson’s Krill v-27</h1>
 <nav id="nav"></nav>
 <div id="hud"></div><div id="play"><div id="board"></div><div id="view"></div></div></main>
 <canvas id="sea" role="img" aria-label="Ocean with your fish diving"></canvas>
 <script src="https://unpkg.com/mqtt@5.10.1/dist/mqtt.min.js"></script>
+<script>
+// Answer validation: cache -> Wikipedia -> built-in list -> AI judge.
+(()=>{
+const CONFIG={AI_URL:"",   // paste your Worker URL here to turn on the AI judge
+  mock:/[?&]mock=1/.test(location.search)}; // ?mock=1 skips all network calls
+const KEY="ck_answers_v1";
+// Wikipedia short description + first sentence must match for the category to count.
+const CATS=[[/sea creature/i,/species|marine|fish|mollusc|mammal|crustacean/i],[/an animal|arctic animal|zoo animal/i,/species|genus|mammal|bird|reptile|amphibian|insect|fish|animal/i],
+[/capital city/i,/capital (and|of|city)/i],[/any country|country in/i,/\b(country|sovereign state|island nation)\b/i],[/chemical element/i,/chemical element/i],[/animated movie/i,/animated.{0,60}film/i],
+[/river/i,/\briver\b/i],[/mountain/i,/mountain|volcano|peak/i],[/an island/i,/\bisland\b/i],[/a desert/i,/\bdesert\b/i],[/US state/i,/state (in|of).{0,60}United States|U\.S\. state/i],
+[/musical instrument/i,/instrument/i],[/a fruit/i,/\bfruit\b/i],[/a vegetable/i,/vegetable/i],[/dog breed/i,/breed of .{0,30}dog|dog breed/i],[/a tree/i,/\btree\b/i],[/gemstone/i,/gemstone|mineral/i],
+[/cheese/i,/cheese/i],[/kind of shark/i,/shark/i],[/wild cat/i,/species.{0,80}cat|wild ?cat|felid/i],[/a flower/i,/flower/i],[/a sport$/i,/\bsport\b|game played/i],[/US city/i,/city in.{0,80}(United States|U\.S\.)/i]];
+const norm=s=>s.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g,"").trim().replace(/^(a|an|the)\s+/,"").replace(/[^a-z0-9 ]/g,"").replace(/\s+/g," ").trim();
+const squash=s=>norm(s).replace(/ /g,"");
+let cache={};try{cache=JSON.parse(localStorage.getItem(KEY))||{}}catch(e){}
+function remember(k,v){cache[k]=v;const keys=Object.keys(cache);if(keys.length>600)delete cache[keys[0]];try{localStorage.setItem(KEY,JSON.stringify(cache))}catch(e){}return v}
+async function json(url,opt={}){const c=new AbortController(),t=setTimeout(()=>c.abort(),5000);try{const r=await fetch(url,{...opt,signal:c.signal});if(!r.ok)throw r.status;return await r.json()}finally{clearTimeout(t)}}
+const clamp=n=>Math.max(10,Math.min(100,Math.round(n)));
+// 500k+ monthly views = 10 points, 5k or fewer = 100, logarithmic in between.
+const fromViews=v=>clamp(10+90*(Math.log10(500000)-Math.log10(Math.max(v,1)))/2);
+const fromPercent=c=>clamp(100-0.9*c);
+const tier=p=>p<=12?0:p<=20?1:p<=45?2:p<=72?3:p<=92?4:5;
+const done=(name,pts,source)=>({valid:true,name,pts,t:tier(pts),source});
+
+async function wikipedia(q,input){
+  const rule=CATS.find(([re])=>re.test(q));if(!rule)return null;
+  const d=await json("https://en.wikipedia.org/w/api.php?action=query&format=json&formatversion=2&origin=*&redirects=1&prop=description%7Cextracts&exintro=1&explaintext=1&exsentences=1&titles="+encodeURIComponent(input));
+  const page=d.query&&d.query.pages&&d.query.pages[0];
+  if(!page||page.missing||!rule[1].test((page.description||"")+" "+(page.extract||"")))return null;
+  const now=new Date(),first=new Date(now.getFullYear(),now.getMonth()-1,1),ym=first.getFullYear()+String(first.getMonth()+1).padStart(2,"0");
+  const last=new Date(now.getFullYear(),now.getMonth(),0).getDate();
+  const v=await json(`https://wikimedia.org/api/rest_v1/metrics/pageviews/per-article/en.wikipedia/all-access/user/${encodeURIComponent(page.title.replace(/ /g,"_"))}/monthly/${ym}0100/${ym}${last}00`);
+  return done(page.title,fromViews(v.items[0].views),"Verified via Wikipedia");
+}
+function fromList(p,input,points){
+  const n=squash(input);
+  for(const[t,list]of p.a.entries())for(const w of list)for(const alt of w.split("/")){const m=squash(alt);
+    if(m&&(m==n||m+"s"==n||m+"es"==n||m.replace(/y$/,"ies")==n))return{valid:true,name:w.split("/")[0],t,pts:points[t],source:"Answer list"}}
+  return null;
+}
+async function judge(q,input){
+  const r=await json(CONFIG.AI_URL,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({prompt:q,answer:input})});
+  if(typeof r.valid!="boolean")return null;
+  if(!r.valid)return{valid:false,reason:String(r.reason||"").slice(0,120)};
+  return done(String(r.canonical_name||input).slice(0,60),fromPercent(Number(r.commonality_percent)||0),"Verified via AI");
+}
+window.validateAnswer=async function(promptObj,userInput,{points=[10,15,30,60,85,100],listOnly=false}={}){
+  const input=norm(userInput),miss={valid:false};
+  if(!input)return miss;
+  if(listOnly||CONFIG.mock)return fromList(promptObj,input,points)||miss;
+  const key=squash(promptObj.q)+"|"+input;
+  if(cache[key])return cache[key];
+  try{const w=await wikipedia(promptObj.q,input);if(w)return remember(key,w)}catch(e){}
+  const l=fromList(promptObj,input,points);if(l)return l;
+  if(CONFIG.AI_URL)try{const a=await judge(promptObj.q,input);if(a)return remember(key,a)}catch(e){}
+  return miss;
+};
+})();
+</script>
 <script>
 let lvl=1,blitz=false,kick=0;
 const COL=["#8fd3ff","#c9a6ff","#6ee7a0","#4aa8ff","#ff9ad5","#ffd84d"];
@@ -207,26 +266,31 @@ function start(mode,seed){const n=new Date();const set=mode=="daily"?shuffle(n.g
 function round(){clearInterval(tick);hud();const p=G.set[G.i];G.open=true;G.dur=G.mode=="party"&&blitz?12000:25000;G.end=Date.now()+G.dur;
 const r=Math.random()**[1.8,1,.5][lvl];let bt=r<.3?0:r<.38?1:r<.68?2:r<.85?3:r<.96?4:5;while(!p.a[bt].length)bt=(bt+1)%6;G.bot={t:bt,at:4000+Math.random()*16000,w:p.a[bt][Math.random()*p.a[bt].length|0]};
 $("view").innerHTML=`<div class="card"><div id="bar"></div><small id="sec"></small><h2>${esc(p.q)}</h2><form class="row" onsubmit="guess(event)"><input id="in" autocomplete="off" aria-label="Your answer"><button class="go">Dive</button></form><p id="msg" aria-live="polite"></p>${bot?'<small id="bm">Diver Bot is thinking…</small>':""}</div>`;$("in").focus();
-tick=setInterval(()=>{const left=G.end-Date.now();if(left<=0)return lock(null);$("bar").style.width=left/G.dur*100+"%";$("sec").textContent=Math.ceil(left/1000)+" s";if(bot&&G.dur-left>G.bot.at)$("bm").textContent="Diver Bot has locked in."},100)}
+tick=setInterval(()=>{const left=G.end-Date.now();if(left<=0)return G.checking?void($("sec").textContent="Checking…"):lock(null);$("bar").style.width=left/G.dur*100+"%";$("sec").textContent=Math.ceil(left/1000)+" s";if(bot&&G.dur-left>G.bot.at)$("bm").textContent="Diver Bot has locked in."},100)}
 function lev(a,b){let p=[...Array(b.length+1).keys()];for(let i=1;i<=a.length;i++){const c=[i];for(let j=1;j<=b.length;j++)c[j]=Math.min(c[j-1]+1,p[j]+1,p[j-1]+(a[i-1]!=b[j-1]));p=c}return p[b.length]}
 const REPO="https://github.com/gainesillion/1";
 const offer=()=>` <button type="button" onclick="suggest()">Suggest “${esc(lastMiss)}”</button>`;
 function suggest(){const q=G.set[G.i].q;if(!S.sug.some(x=>x.q==q&&x.w==lastMiss)){S.sug.push({q,w:lastMiss});S.sug=S.sug.slice(-30);save()}$("msg").textContent="Saved. Send it after the dive.";$("in")&&$("in").focus()}
 const sugBtn=()=>S.sug.length?` <button onclick="sendSug()">📮 Send ${S.sug.length} suggestion(s)</button> <button onclick="S.sug=[];save();this.previousElementSibling.remove();this.remove()">Clear list</button>`:"";
 function sendSug(){const body=S.sug.map(x=>`- ${x.q}: ${x.w}`).join("\n");open(`${REPO}/issues/new?title=${encodeURIComponent("Missing answers")}&body=${encodeURIComponent(body)}`,"_blank")}
-function guess(e){e.preventDefault();if(!G.open)return;const v=norm($("in").value);if(!v)return;const typed=$("in").value.trim().slice(0,40);let near,nd=9;
-for(const[t,list]of G.set[G.i].a.entries())for(const w of list)for(const alt of w.split("/")){const n=norm(alt);if(n==v||n+"s"==v||n+"es"==v||n.replace(/y$/,"ies")==v)return lock({t,w:w.split("/")[0]});const d=lev(v,n);if(d<nd&&d<=(n.length>6?2:n.length>3?1:0)){nd=d;near=alt}}
-if(near){$("in").value=near;if(norm(typed)!=norm(near))lastMiss=typed;$("msg").innerHTML=`Did you mean “${esc(near)}”? Press Dive to confirm.`+offer()}else{lastMiss=typed;$("msg").innerHTML="No echo. Try another."+offer();beep(150);$("in").value=""}}
-function lock(hit){if(!G.open)return;G.open=false;clearInterval(tick);const p=G.set[G.i],pts=hit?T[hit.t][1]:0;G.pts+=pts;if(bot)G.bpts+=T[G.bot.t][1];G.log.push({p,hit,pts});if(hit&&G.mode!="custom"){S.tiers[hit.t]++;S.total+=pts*10;save()}if(hit){kick=1;if(hit.t==5){const w=document.createElement("div");w.id="wow";w.textContent="ONE IN A MILLION!";document.body.append(w);setTimeout(()=>w.remove(),2500)}}hit?beep(...[330,440,550,660,880,1320].slice(0,hit.t+1)):beep(220,160,110);
+async function guess(e){e.preventDefault();const g=G,i=G.i,el=$("in");if(!g.open||g.checking)return;const typed=el.value.trim().slice(0,40),v=norm(typed);if(!v)return;
+const p=g.set[i];g.checking=true;el.readOnly=true;$("msg").textContent="⏳ Checking sources…";
+let res;try{res=await validateAnswer(p,typed,{points:T.map(t=>t[1]),listOnly:g.mode=="custom"})}catch(e){res={valid:false}}
+g.checking=false;if(G!==g||g.i!==i||!g.open)return;el.readOnly=false;
+if(res.valid)return lock({t:res.t,w:res.name,pts:res.pts,src:res.source});
+let near,nd=9;for(const list of p.a)for(const w of list)for(const alt of w.split("/")){const n=norm(alt),d=lev(v,n);if(d<nd&&d<=(n.length>6?2:n.length>3?1:0)){nd=d;near=alt}}
+if(Date.now()>=g.end)return lock(null);
+lastMiss=typed;if(near){el.value=near;$("msg").innerHTML=`Did you mean “${esc(near)}”? Press Dive to confirm.`+offer()}else{$("msg").innerHTML="No echo. "+(res.reason?esc(res.reason):"Try another.")+offer();beep(150);el.value=""}}
+function lock(hit){if(!G.open)return;G.open=false;clearInterval(tick);const p=G.set[G.i],pts=hit?hit.pts??T[hit.t][1]:0;G.pts+=pts;if(bot)G.bpts+=T[G.bot.t][1];G.log.push({p,hit,pts});if(hit&&G.mode!="custom"){S.tiers[hit.t]++;S.total+=pts*10;save()}if(hit){kick=1;if(hit.t==5){const w=document.createElement("div");w.id="wow";w.textContent="ONE IN A MILLION!";document.body.append(w);setTimeout(()=>w.remove(),2500)}}hit?beep(...[330,440,550,660,880,1320].slice(0,hit.t+1)):beep(220,160,110);
 if(hit&&hit.t==5){if(G.mode!="custom"){S.pearls++;save()}for(let i=0;i<30;i++){const b=document.createElement("span");b.className="burst";b.textContent=["🫧","✨","🦪"][i%3];b.style.left=Math.random()*95+"vw";b.style.animationDelay=Math.random()+"s";document.body.append(b);setTimeout(()=>b.remove(),3200)}}
-hud();$("view").innerHTML=`<div class="card"><h2>${hit?esc(hit.w):"Time’s up"}</h2>${hit?`<span class="badge" style="--c:${COL[hit.t]}">${T[hit.t][0]}</span>`:""}<p>${hit?`+${pts*10} m. ${esc(hit.t==5?p.d||"The rarest catch here.":T[hit.t][2])}`:"No depth gained."}</p>${bot?`<p>Diver Bot said <b>${esc(G.bot.w.split("/")[0])}</b> (${T[G.bot.t][0]}). You ${G.pts*10} m, bot ${G.bpts*10} m.</p>`:""}<button class="go" id="nx" onclick="next()">${G.i+1<G.set.length?"Next prompt":"See the catch"}</button></div>`;if(G.mode=="party")partyWait();else setTimeout(()=>$("nx")&&$("nx").focus(),300)}
+hud();$("view").innerHTML=`<div class="card"><h2>${hit?esc(hit.w):"Time’s up"}</h2>${hit?`<span class="badge" style="--c:${COL[hit.t]}">${T[hit.t][0]}</span>`:""}${hit?` <small>✔ ${esc(hit.src)} · ${pts} pts</small>`:""}<p>${hit?`+${pts*10} m. ${esc(hit.t==5?(p.a[5][0]&&hit.w==p.a[5][0].split("/")[0]&&p.d)||"The rarest catch here.":T[hit.t][2])}`:"No depth gained."}</p>${bot?`<p>Diver Bot said <b>${esc(G.bot.w.split("/")[0])}</b> (${T[G.bot.t][0]}). You ${G.pts*10} m, bot ${G.bpts*10} m.</p>`:""}<button class="go" id="nx" onclick="next()">${G.i+1<G.set.length?"Next prompt":"See the catch"}</button></div>`;if(G.mode=="party")partyWait();else setTimeout(()=>$("nx")&&$("nx").focus(),300)}
 function partyWait(){const el=document.createElement("p");$("nx").replaceWith(el);let until=0;tick=setInterval(()=>{const n=Object.values(peers).filter(x=>x.g==active&&x.r<=G.i).length;if(!until&&(!n||Date.now()>=G.end))until=Date.now()+4000;el.textContent=until?`Next in ${Math.max(1,Math.ceil((until-Date.now())/1000))}…`:`Waiting for ${n} player(s)…`;if(until&&Date.now()>=until){clearInterval(tick);next()}},200)}
 function next(){if(++G.i<G.set.length)return round();finish()}
 function finish(){let earn=G.mode=="custom"?0:G.pts*10;
 if(G.mode=="daily"){if(S.last==day())earn=0;else{S.streak=S.last==day(-1)?S.streak+1:1;S.last=day()}}
 S.coins+=earn;if(G.mode!="custom")S.best=Math.max(S.best,G.pts);S.dives++;save();hud();
 $("view").innerHTML=`<div class="card"><h2>The catch: ${(G.pts*10).toLocaleString()} m</h2><p>${G.pts} points.${bot?` ${G.pts>G.bpts?"You beat":G.pts<G.bpts?"You lost to":"You tied"} Diver Bot (${G.bpts*10} m).`:""}</p><button class="go" onclick="share()">Share result</button> <button onclick="home()">Back to surface</button>${sugBtn()}<textarea id="sh" hidden rows="4"></textarea></div>`+G.log.map(l=>`<div class="card"><b>${esc(l.p.q)}</b><br>${l.hit?`${esc(l.hit.w)} (${T[l.hit.t][0]}, ${l.pts*10} m)`:"No answer"}<details><summary>Answers you missed</summary>${l.p.a.map((x,t)=>`<p><small>${T[t][0]}:</small> ${esc(x.map(w=>w.split("/")[0]).filter(w=>!l.hit||w!=l.hit.w).join(", "))}</p>`).reverse().join("")}</details></div>`).join("")}
-function share(){const s=`Carson’s Krill v-25 ${G.pts*10}m\n`+G.log.map(l=>l.hit?["⬜","🟨","🟩","🟦","🟪","🦪"][l.hit.t]:"⬛").join(""),x=$("sh"),fail=()=>{x.hidden=false;x.value=s;x.select()};try{navigator.clipboard.writeText(s).then(()=>event&&0,fail);x.hidden=false;x.value=s}catch(e){fail()}}
+function share(){const s=`Carson’s Krill v-27 ${G.pts*10}m\n`+G.log.map(l=>l.hit?["⬜","🟨","🟩","🟦","🟪","🦪"][l.hit.t]:"⬛").join(""),x=$("sh"),fail=()=>{x.hidden=false;x.value=s;x.select()};try{navigator.clipboard.writeText(s).then(()=>event&&0,fail);x.hidden=false;x.value=s}catch(e){fail()}}
 function logbook(){home();const hits=S.tiers.reduce((a,b)=>a+b,0),stats=[["Dives finished",S.dives],["Best dive",S.best*10+" m"],["Total depth",S.total.toLocaleString()+" m"],["Answers caught",hits],["Daily streak",S.streak],["One in a Million catches",got(5)]];
 $("view").innerHTML=`<div class="card">${sugBtn()}<h2>Career stats</h2>${stats.map(([n,v])=>`<div>${n}: <b>${v}</b></div>`).join("")}<h2>Catches by rarity</h2>${T.map((t,i)=>`<div style="color:${COL[i]}">${t[0]}: ${got(i)}</div>`).join("")}<h2>Unlockables</h2>${Object.entries(SKINS).filter(([k,v])=>v[2]>=0||unlocked(k)).map(([k,[,name,t,need]])=>`<div class="row"><span style="width:72px">${squid(k)}</span><span style="flex:1">${name}<br><small>${t<0?"Secret skin":need?`Catch ${need} ${T[t][0]} answer${need>1?"s":""} (${Math.min(got(t),need)}/${need})`:"Yours from the start"}</small></span><button onclick="equip('${k}')" ${unlocked(k)?"":"disabled"}>${S.skin==k?"Equipped":unlocked(k)?"Equip":"🔒"}</button></div>`).join("")}</div>`}
 function equip(k){if(!unlocked(k))return;S.skin=k;save();logbook()}
